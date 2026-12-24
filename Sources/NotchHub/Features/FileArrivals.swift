@@ -14,6 +14,8 @@ final class FileArrivals: NSObject {
     private var knownDownloads: Set<String> = []
     private var downloadsSource: DispatchSourceFileSystemObject?
     private var checkTask: Task<Void, Never>?
+    private var recheckTask: Task<Void, Never>?
+    private var emptyChecks: [String: Int] = [:]
 
     init(downloadsURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) {
         self.downloadsURL = downloadsURL
@@ -81,9 +83,25 @@ final class FileArrivals: NSObject {
             let url = downloadsURL.appendingPathComponent(name)
             guard await isSettled(url) else {
                 knownDownloads.remove(name)
+                // A file growing in place (curl, a copy) sends no further folder event.
+                // An empty file may just be starting, but one that stays empty is given up on.
+                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? nil
+                if let size {
+                    emptyChecks[name] = size > 0 ? nil : emptyChecks[name, default: 0] + 1
+                    if emptyChecks[name, default: 0] < 5 { recheckSoon() }
+                }
                 continue
             }
             onArrival?(url, .download)
+        }
+    }
+
+    private func recheckSoon() {
+        recheckTask?.cancel()
+        recheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.scheduleDownloadsCheck()
         }
     }
 

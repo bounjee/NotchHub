@@ -17,13 +17,23 @@ struct ClaudeSession: Identifiable, Equatable {
     /// When the current turn started working, and how many tools it used.
     var workStartedAt: Date?
     var toolUses = 0
-    /// Shells or agents still running in the background after the turn finished.
+    /// Shells still running in the background after the turn finished.
     var backgroundTasks = 0
+    /// Agents still running after the turn finished; the session keeps working through them.
+    var backgroundAgents = 0
+    /// Claude stopped in the middle of a turn for an answer (a question, a plan, a dialog),
+    /// as opposed to a finished turn whose reply ends with a question.
+    var blocksTurn = false
+    /// Claude Code's process, to notice a terminal that was closed or killed.
+    var pid: pid_t?
     /// A finished (or failed) turn the user has not looked at yet.
     var unseen = false
 
     /// Claude Code and the desktop app run quick helper sessions (titles, suggestions) that
     /// also send hooks. A turn counts as real work if it used a tool or took a few seconds.
+    /// A question nobody has looked at yet, or one that holds the turn up.
+    var asksForAttention: Bool { status == .waitingForUser && (unseen || blocksTurn) }
+
     func didRealWork(at now: Date) -> Bool {
         toolUses > 0 || now.timeIntervalSince(workStartedAt ?? now) >= ClaudeStore.minimumWork
     }
@@ -105,13 +115,18 @@ final class ClaudeStore {
 
     /// Called when the panel should briefly open by itself.
     var onPeek: ((PeekReason) -> Void)?
+    /// Called when the status line reports a Claude Code version not seen before.
+    var onClaudeVersion: ((String) -> Void)?
+    private var claudeVersion: String?
 
     static let doneLifetime: TimeInterval = 60 * 60
     /// How long the notch's green check for unseen finished work stays.
     static let checkLifetime: TimeInterval = 5 * 60
     nonisolated static let minimumWork: TimeInterval = 4
-    /// Sessions closed without SessionEnd (terminal window closed) stop sending events.
+    /// Sessions that went quiet and whose process is unknown are assumed closed after this.
     static let staleLifetime: TimeInterval = 30 * 60
+    /// A long build sends no events, so a working session whose process lives is kept longer.
+    static let liveLifetime: TimeInterval = 3 * 60 * 60
 
     /// Recent PreToolUse calls per session, used to find the `tool_use_id` of a permission request.
     private(set) var recentToolUses: [String: [(name: String, inputKey: String?, id: String)]] = [:]
@@ -158,26 +173,29 @@ final class ClaudeStore {
 
     private func refreshHeadline() {
         let statuses = Set(sessions.values.map(\.status))
-        let headline = [SessionStatus.needsApproval, .error, .working, .waitingForUser, .done].first { statuses.contains($0) }
+        let asking = sessions.values.contains(where: \.asksForAttention)
+        let headline: SessionStatus? = statuses.contains(.needsApproval) ? .needsApproval
+            : asking ? .waitingForUser
+            : [SessionStatus.working, .waitingForUser, .error, .done].first { statuses.contains($0) }
         if headline != headlineStatus { headlineStatus = headline }
 
         func count(_ match: (ClaudeSession) -> Bool) -> Int { sessions.values.filter(match).count }
         let approvals = count { $0.status == .needsApproval }
         let working = count { $0.status == .working }
-        let waiting = count { $0.status == .waitingForUser }
+        // A question outranks work going on elsewhere; once seen, a finished turn's question rests.
+        let waiting = count(\.asksForAttention)
         let failed = count { $0.status == .error && $0.unseen }
         let finished = count { $0.status == .done && $0.unseen }
         let next: ClosedIndicator? =
             approvals > 0 ? ClosedIndicator(kind: .needsApproval, count: approvals)
-            : working > 0 ? ClosedIndicator(kind: .working, count: working)
             : waiting > 0 ? ClosedIndicator(kind: .waitingForUser, count: waiting)
+            : working > 0 ? ClosedIndicator(kind: .working, count: working)
             : failed > 0 ? ClosedIndicator(kind: .error, count: failed)
             : finished > 0 ? ClosedIndicator(kind: .done, count: finished)
             : nil
         if next != indicator { indicator = next }
     }
 
-    /// The panel was opened: finished turns count as seen.
     /// Something else happened in the notch: the green check for finished work steps aside.
     /// Errors keep their warning until the panel is opened.
     func markFinishedSeen() {
@@ -187,6 +205,7 @@ final class ClaudeStore {
         refreshHeadline()
     }
 
+    /// The panel was opened: finished turns count as seen.
     func markSeen() {
         guard sessions.values.contains(where: \.unseen) else { return }
         for id in sessions.keys where sessions[id]?.unseen == true { sessions[id]?.unseen = false }
@@ -197,6 +216,10 @@ final class ClaudeStore {
         if event.isStatusLine {
             updateLimits(event, now: now)
             locateTerminal(event)
+            if let version = event.claudeVersion, version != claudeVersion {
+                claudeVersion = version
+                onClaudeVersion?(version)
+            }
             return
         }
         if event.isHeadless || headlessSessions[event.sessionID] != nil { headlessSessions[event.sessionID] = now }
@@ -217,13 +240,24 @@ final class ClaudeStore {
 
         switch event.name {
         case "SessionStart":
+            // Compaction restarts the session in the middle of a turn, and as an async hook this
+            // event can come after the first prompt: neither may wipe a turn under way.
+            if let status = sessions[sid]?.status,
+               event.source == "compact" || [.working, .needsApproval, .waitingForUser].contains(status) {
+                touch(sid, now)
+                return
+            }
             sessions[sid] = ClaudeSession(id: sid, label: label(for: event), statusSince: now, lastEventAt: now)
 
         case "UserPromptSubmit":
             resolvePending(in: sid, with: .none)
             pendingAsks[sid] = nil
-            sessions[sid]?.backgroundTasks = 0
-            update(sid, event, now) { $0.status = .working; $0.currentTool = nil }
+            update(sid, event, now) {
+                $0.status = .working
+                $0.currentTool = nil
+                $0.backgroundTasks = 0
+                $0.backgroundAgents = 0
+            }
 
         case "PreToolUse":
             if let name = event.toolName, let id = event.toolUseID {
@@ -238,6 +272,11 @@ final class ClaudeStore {
                 }) {
                     pending[index].toolUseID = id
                 }
+            }
+            // A background agent's tools must not put a finished or waiting session back to work.
+            if event.isSubagent, let status = sessions[sid]?.status, status != .working, status != .needsApproval {
+                touch(sid, now)
+                return
             }
             if let question = event.askedQuestion { pendingAsks[sid] = question }
             if let name = event.toolName, Self.questionTools.contains(name) {
@@ -256,6 +295,7 @@ final class ClaudeStore {
             if Self.questionTools.contains(name) {
                 responder.reply(Self.replyLine(.none, suggestions: nil))
                 if sessions[sid]?.status != .waitingForUser { askUser(sid, event, now) }
+                else { sessions[sid]?.blocksTurn = true }
                 return
             }
             let taken = Set(pending.compactMap(\.toolUseID))
@@ -280,17 +320,32 @@ final class ClaudeStore {
                 recentToolUses[sid]?.removeAll { $0.id == id }
                 finishedToolUseIDs = Array((finishedToolUseIDs + [id]).suffix(64))
             }
-            // A late async PostToolUse must not revive a finished or failed session.
-            if let status = sessions[sid]?.status, status == .done || status == .error { touch(sid, now); return }
+            // A late async PostToolUse must not revive a turn that ended; only an answered
+            // question that held the turn up goes back to work.
+            if let session = sessions[sid] {
+                let ended = [.done, .error, .idle].contains(session.status)
+                    || (session.status == .waitingForUser && (!session.blocksTurn || event.isSubagent))
+                if ended { touch(sid, now); return }
+            }
             update(sid, event, now) { $0.status = self.hasPending(sid) ? .needsApproval : .working }
 
         case "Notification":
-            // `idle_prompt` only means a finished turn has sat unanswered for a minute: the session
-            // stays done. Only a question asked in the middle of a turn waits for the user.
-            guard ["agent_needs_input", "elicitation_dialog"].contains(event.notificationType ?? ""),
-                  sessions[sid]?.status == .working
-            else { touch(sid, now); return }
-            update(sid, event, now) { $0.status = .waitingForUser }
+            guard sessions[sid]?.status == .working else { touch(sid, now); return }
+            switch event.notificationType {
+            case "agent_needs_input", "elicitation_dialog", "permission_prompt":
+                // `permission_prompt` without a PermissionRequest is a dialog hooks never see
+                // (a sandboxed command's network access); the terminal is waiting all the same.
+                askUser(sid, event, now)
+            case "idle_prompt" where sessions[sid]?.backgroundAgents == 0:
+                // Claude sits at its prompt although no Stop came: the turn was interrupted.
+                endInterruptedTurn(sid, event, now)
+            default:
+                touch(sid, now)
+            }
+
+        case "Interrupt":
+            resolvePending(in: sid, with: .none)
+            endInterruptedTurn(sid, event, now)
 
         case "Stop":
             resolvePending(in: sid, with: .none)
@@ -298,18 +353,22 @@ final class ClaudeStore {
             // A turn that ends on a question is waiting for the user, not done.
             let boxQuestion = pendingAsks.removeValue(forKey: sid)
             let asks = boxQuestion != nil || Self.asksQuestion(event.lastAssistantMessage ?? "")
-            // The turn is over even if it left a shell (a dev server, a watcher) running in the
-            // background: that is done, with a note, not "thinking" for as long as the shell lives.
+            // A shell left running (a dev server, a watcher) does not keep the turn from being
+            // done. Agents do: they are the work, and Claude picks it up again when they finish.
+            let agents = event.backgroundAgentCount
             update(sid, event, now) {
-                $0.status = asks ? .waitingForUser : .done
-                $0.currentTool = asks ? boxQuestion : nil
+                $0.status = asks ? .waitingForUser : agents > 0 ? .working : .done
+                $0.currentTool = asks ? boxQuestion
+                    : agents > 0 ? (agents == 1 ? String(localized: "1 agent working in the background")
+                        : String(localized: "\(agents) agents working in the background")) : nil
                 $0.backgroundTasks = event.backgroundTaskCount
+                $0.backgroundAgents = agents
                 if let message = event.lastAssistantMessage, !message.isEmpty { $0.lastMessage = message }
-                if worked || asks { $0.unseen = true }
+                if asks || (worked && agents == 0) { $0.unseen = true }
             }
             let label = Self.shortLabel(sessions[sid]?.label ?? "Claude")
             if asks { onPeek?(.question(label)) }
-            else if worked { onPeek?(.claudeDone(label)) }
+            else if worked, agents == 0 { onPeek?(.claudeDone(label)) }
 
         case "StopFailure":
             resolvePending(in: sid, with: .none)
@@ -359,13 +418,17 @@ final class ClaudeStore {
     }
 
     private func locateTerminal(_ event: HookEvent) {
-        guard var session = sessions[event.sessionID], session.terminal == nil else { return }
+        guard var session = sessions[event.sessionID], session.terminal == nil || session.pid == nil else { return }
         // Tool events skip the process walk to stay cheap; do it once here if still unknown.
         let ancestors = event.ancestors.isEmpty ? event.parentPID.map { ProcessTree.ancestors(of: $0) } ?? [] : event.ancestors
-        guard !ancestors.isEmpty, let location = TerminalJump.locate(ancestors: ancestors, cwd: event.cwd) else { return }
-        session.terminal = location
-        sessions[event.sessionID] = session
+        guard !ancestors.isEmpty else { return }
+        if session.pid == nil { session.pid = ProcessTree.claudePID(ancestors) }
+        if session.terminal == nil { session.terminal = TerminalJump.locate(ancestors: ancestors, cwd: event.cwd) }
+        if session != sessions[event.sessionID] { sessions[event.sessionID] = session }
     }
+
+    /// For tests: there is no Claude Code process behind their events.
+    func setPID(_ pid: pid_t, for id: ClaudeSession.ID) { sessions[id]?.pid = pid }
 
     func jumpToTerminal(_ id: ClaudeSession.ID) {
         guard let location = sessions[id]?.terminal else { return }
@@ -398,7 +461,7 @@ final class ClaudeStore {
         }
     }
 
-    func removeExpiredSessions(now: Date = Date()) {
+    func removeExpiredSessions(now: Date = Date(), isAlive: (pid_t) -> Bool = ProcessTree.isAlive) {
         defer { refreshHeadline() }
         // The notch's check fades after a few minutes; the session stays listed for an hour.
         for (id, session) in sessions where session.status == .done && session.unseen
@@ -406,10 +469,20 @@ final class ClaudeStore {
             sessions[id]?.unseen = false
         }
         sessions = sessions.filter { _, session in
-            if session.status == .done { return now.timeIntervalSince(session.statusSince) < Self.doneLifetime }
+            // How a turn ended stays readable for an hour, even after its terminal is closed.
+            if session.status == .done || session.status == .error {
+                return now.timeIntervalSince(session.statusSince) < Self.doneLifetime
+            }
+            let quiet = now.timeIntervalSince(session.lastEventAt)
+            guard let pid = session.pid else { return session.status == .needsApproval || quiet < Self.staleLifetime }
+            // Closed or killed without a SessionEnd: gone right away. Still there: a long build
+            // or an unanswered question is quiet, not over.
+            guard isAlive(pid) else { return false }
             if session.status == .needsApproval { return true }
-            return now.timeIntervalSince(session.lastEventAt) < Self.staleLifetime
+            return quiet < (session.status == .idle ? Self.staleLifetime : Self.liveLifetime)
         }
+        // Requests of sessions that are gone would otherwise keep the notch glowing.
+        for sid in Set(pending.map(\.sessionID)) where sessions[sid] == nil { resolvePending(in: sid, with: .none) }
         // Sessions killed without SessionEnd leave bookkeeping behind; drop it with them.
         recentToolUses = recentToolUses.filter { sessions[$0.key] != nil }
         pendingAsks = pendingAsks.filter { sessions[$0.key] != nil }
@@ -421,6 +494,7 @@ final class ClaudeStore {
         resolvePending(in: id, with: .none)
         sessions[id] = nil
         recentToolUses[id] = nil
+        pendingAsks[id] = nil
     }
 
     // MARK: - Helpers
@@ -431,8 +505,8 @@ final class ClaudeStore {
         case .allow: object = ["decision": "allow"]
         case .allowAlways:
             object = ["decision": "allow"]
-            if let suggestions, let rules = try? JSONSerialization.jsonObject(with: suggestions) {
-                object["updatedPermissions"] = rules
+            if let suggestions, let updates = try? JSONSerialization.jsonObject(with: suggestions) as? [Any] {
+                object["updatedPermissions"] = rulesOnly(updates)
             }
         case .deny: object = ["decision": "deny"]
         case .none: object = ["decision": "none"]
@@ -440,6 +514,13 @@ final class ClaudeStore {
         var data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data(#"{"decision":"none"}"#.utf8)
         data.append(0x0A)
         return data
+    }
+
+    /// "Always allow" saves the suggested rules. Suggestions can also switch the whole session's
+    /// permission mode; that is sent only when there is no rule to save instead.
+    nonisolated static func rulesOnly(_ updates: [Any]) -> [Any] {
+        let rules = updates.filter { (($0 as? [String: Any])?["type"] as? String) != "setMode" }
+        return rules.isEmpty ? updates : rules
     }
 
     /// A session's name short enough for the notch and the mascot's bubble: whole words up to
@@ -473,13 +554,25 @@ final class ClaudeStore {
         return stripped.hasSuffix("?") || stripped.hasSuffix("？")
     }
 
+    /// The turn stopped without finishing (Esc, a denied permission): back at the prompt.
+    private func endInterruptedTurn(_ sid: String, _ event: HookEvent, _ now: Date) {
+        pendingAsks[sid] = nil
+        update(sid, event, now) {
+            $0.status = .idle
+            $0.currentTool = nil
+            $0.backgroundAgents = 0
+        }
+    }
+
     /// Claude asked a question (or showed a plan) and waits for the answer in the terminal.
     private func askUser(_ sid: String, _ event: HookEvent, _ now: Date) {
-        let question = event.toolName == "ExitPlanMode" ? String(localized: "Plan ready for your review") : event.toolSummary
+        let question = event.toolName == "ExitPlanMode" ? String(localized: "Plan ready for your review")
+            : event.toolName == nil ? String(localized: "Needs an answer in the terminal") : event.toolSummary
         update(sid, event, now) {
             $0.status = .waitingForUser
             $0.currentTool = question.flatMap { $0.isEmpty ? nil : $0 }
             $0.unseen = true
+            $0.blocksTurn = true
         }
         onPeek?(.question(Self.shortLabel(sessions[sid]?.label ?? "Claude")))
     }
@@ -534,6 +627,8 @@ final class ClaudeStore {
         let previous = session.status
         change(&session)
         if session.status != previous { session.statusSince = now }
+        // Only a question that is still open holds the turn up.
+        if session.status != .waitingForUser || event.name == "Stop" { session.blocksTurn = false }
         if event.name == "UserPromptSubmit" {
             session.workStartedAt = now
             session.toolUses = 0

@@ -205,7 +205,7 @@ private struct SessionRow: View {
         case .done, .error:
             return session.lastMessage.map(Self.firstLine) ?? session.status.title
         case .idle:
-            return session.status.title
+            return session.lastMessage.map(Self.firstLine) ?? String(localized: "Waiting for a prompt")
         }
     }
 

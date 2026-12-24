@@ -127,10 +127,10 @@ final class NotchModel {
     /// A drag with files or text is near the notch; the panel shows drop zones.
     var drag: DragKind?
     private(set) var peek: PeekReason?
-    /// Bumped when a Claude session finishes (the desktop mascot hops).
-    private(set) var claudeCelebration = 0
-    /// Project of the most recently finished session.
-    private(set) var lastFinished: String?
+    /// The latest thing a Claude session wanted known and how many there have been. Set even
+    /// when the notch shows nothing (panel open, another peek), so the mascot can always say it.
+    private(set) var announcement: PeekReason?
+    private(set) var announcements = 0
     private var queuedPeeks: [PeekReason] = []
     /// Bumped when something lands on the notch; drives a small bounce.
     private(set) var dropCount = 0
@@ -187,9 +187,9 @@ final class NotchModel {
         case .copied, .screenshot, .downloaded: claude.markFinishedSeen()
         default: break
         }
-        if case .claudeDone(let label) = reason {
-            claudeCelebration += 1
-            lastFinished = label
+        if reason.isAnnouncement || reason == .permission {
+            announcement = reason
+            announcements += 1
         }
         // Several sessions can finish or ask together: announce each one in turn.
         if reason.isAnnouncement, peek?.isAnnouncement == true { queuedPeeks.append(reason); return }

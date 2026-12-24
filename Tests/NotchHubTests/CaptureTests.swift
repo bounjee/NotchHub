@@ -5,13 +5,13 @@ import Testing
 @MainActor @Suite struct CaptureTests {
     @Test func screenshotsGoToTheClipboardOnly() {
         for shot in ScreenCapture.Shot.allCases {
-            #expect(shot.arguments.contains("-c"))
+            #expect(shot.arguments().contains("-c"))
             // No file argument: every word is a flag.
-            #expect(shot.arguments.allSatisfy { $0.hasPrefix("-") })
+            #expect(shot.arguments().allSatisfy { $0.hasPrefix("-") })
         }
-        #expect(ScreenCapture.Shot.area.arguments.contains("-s"))
-        #expect(ScreenCapture.Shot.window.arguments.contains("-w"))
-        #expect(!ScreenCapture.Shot.screen.arguments.contains("-i"))
+        #expect(ScreenCapture.Shot.area.arguments().contains("-s"))
+        #expect(ScreenCapture.Shot.window.arguments().contains("-w"))
+        #expect(!ScreenCapture.Shot.screen.arguments().contains("-i"))
     }
 
     @Test func recordingsAreNamedLikeTheSystemDoes() {

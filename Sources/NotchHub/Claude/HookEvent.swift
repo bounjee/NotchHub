@@ -21,9 +21,16 @@ struct HookEvent: Sendable {
     var askedQuestion: String?
     var toolUseID: String?
     var lastAssistantMessage: String?
-    /// Shells or agents left running in the background when the turn ended.
+    /// Shells, monitors and the like left running when the turn ended: the turn is over anyway.
     var backgroundTaskCount = 0
-    var hasBackgroundTasks: Bool { backgroundTaskCount > 0 }
+    /// Agents left running when the turn ended: they wake Claude up again when they finish.
+    var backgroundAgentCount = 0
+    /// Fired inside a subagent rather than the main conversation.
+    var isSubagent = false
+    /// How a session started: "startup", "resume", "clear", "compact" or "fork".
+    var source: String?
+    /// Claude Code's version; only the status line reports it.
+    var claudeVersion: String?
     var notificationType: String?
     var errorMessage: String?
     /// `permission_suggestions` re-encoded as JSON, passed back as `updatedPermissions`.
@@ -42,6 +49,9 @@ struct HookEvent: Sendable {
 
     /// Events after which the terminal is looked up; tool events skip it to stay cheap.
     static let locatingEvents: Set<String> = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "Notification"]
+
+    /// `background_tasks` types that go on working and wake Claude up when they are done.
+    static let agentTaskTypes: Set<String> = ["subagent", "workflow", "teammate", "cloud session"]
 
     init(name: String, sessionID: String, cwd: String = "") {
         self.name = name
@@ -72,7 +82,13 @@ struct HookEvent: Sendable {
             }
         }
         lastAssistantMessage = object["last_assistant_message"] as? String
-        if let tasks = object["background_tasks"] as? [Any] { backgroundTaskCount = tasks.count }
+        if let tasks = object["background_tasks"] as? [Any] {
+            let types = tasks.map { ($0 as? [String: Any])?["type"] as? String ?? "" }
+            backgroundAgentCount = types.count { Self.agentTaskTypes.contains($0) }
+            backgroundTaskCount = types.count - backgroundAgentCount
+        }
+        isSubagent = (object["agent_id"] as? String)?.isEmpty == false
+        source = object["source"] as? String
         notificationType = object["notification_type"] as? String
         if let error = object["error"] as? String { errorMessage = error }
         if let suggestions = object["permission_suggestions"] as? [Any], !suggestions.isEmpty,
@@ -82,6 +98,7 @@ struct HookEvent: Sendable {
 
         // The status line JSON may carry its own `hook_event_name` ("Status").
         isStatusLine = name == "NotchHubStatusLine" || name == "Status"
+        if isStatusLine { claudeVersion = object["version"] as? String }
         if let limits = object["rate_limits"] as? [String: Any] {
             fiveHour = Self.window(limits["five_hour"])
             sevenDay = Self.window(limits["seven_day"])

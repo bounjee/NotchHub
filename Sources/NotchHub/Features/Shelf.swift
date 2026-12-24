@@ -59,9 +59,18 @@ final class Shelf: NSObject, NSSharingServiceDelegate {
         save()
     }
 
-    /// Drops automatically added items after a day; files the user put here stay.
+    /// Deleted for good. A file on a drive that is not plugged in right now is only away.
+    static func isGone(_ path: String) -> Bool {
+        if FileManager.default.fileExists(atPath: path) { return false }
+        let parts = path.split(separator: "/")
+        guard parts.first == "Volumes", parts.count > 1 else { return true }
+        return FileManager.default.fileExists(atPath: "/Volumes/\(parts[1])")
+    }
+
+    /// Drops automatically added items after a day, and files that were deleted since.
     func removeExpired(now: Date = Date()) {
         let kept = items.filter { item in
+            if Self.isGone(item.path) { return false }
             guard item.source != nil, let added = item.addedAt else { return true }
             return now.timeIntervalSince(added) < Self.autoItemLifetime
         }
@@ -137,7 +146,7 @@ final class Shelf: NSObject, NSSharingServiceDelegate {
         guard let data = try? Data(contentsOf: storeURL),
               let saved = try? JSONDecoder().decode([ShelfItem].self, from: data)
         else { return }
-        items = saved.filter { FileManager.default.fileExists(atPath: $0.path) }
+        items = saved.filter { !Self.isGone($0.path) }
         if items.count != saved.count { save() }
         removeExpired()
     }

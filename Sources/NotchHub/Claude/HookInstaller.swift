@@ -19,6 +19,16 @@ enum HookInstaller {
         ("SessionEnd", false, true),
     ]
 
+    /// Fires when Esc ends a turn. Claude Code before 2.1.335 does not know it and opens every
+    /// session with a settings warning, so it is added only once a new enough version is seen.
+    static let interruptEvent = (name: "Interrupt", matcher: false, async: true)
+    static let interruptVersion = "2.1.335"
+
+    static func supportsInterrupt(_ version: String?) -> Bool {
+        guard let version else { return false }
+        return version.compare(interruptVersion, options: .numeric) != .orderedAscending
+    }
+
     enum Failure: LocalizedError {
         case invalidJSON, hookMissing(String)
         var errorDescription: String? {
@@ -35,10 +45,10 @@ enum HookInstaller {
 
     // MARK: - Pure transforms
 
-    static func installing(into settings: [String: Any], hookPath: String = defaultHookPath) -> [String: Any] {
+    static func installing(into settings: [String: Any], hookPath: String = defaultHookPath, claudeVersion: String? = nil) -> [String: Any] {
         var settings = removing(from: settings)
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        for event in events {
+        for event in events + (supportsInterrupt(claudeVersion) ? [interruptEvent] : []) {
             var hook: [String: Any] = ["type": "command", "command": shellQuoted(hookPath)]
             if event.async { hook["async"] = true } else { hook["timeout"] = 86400 }
             var group: [String: Any] = ["hooks": [hook]]
@@ -80,12 +90,25 @@ enum HookInstaller {
     }
 
     static func isInstalled(in settings: [String: Any]) -> Bool {
-        guard let hooks = settings["hooks"] as? [String: Any] else { return false }
-        return hooks.values.contains { value in
+        !installedEvents(in: settings).isEmpty
+    }
+
+    /// The hook events that have an entry of ours.
+    static func installedEvents(in settings: [String: Any]) -> Set<String> {
+        guard let hooks = settings["hooks"] as? [String: Any] else { return [] }
+        return Set(hooks.filter { _, value in
             (value as? [Any] ?? []).contains { group in
                 ((group as? [String: Any])?["hooks"] as? [Any] ?? []).contains(where: isOurs)
             }
-        }
+        }.keys)
+    }
+
+    /// Connected by an older NotchHub that did not know some of today's events.
+    static func needsUpdate(_ settings: [String: Any], claudeVersion: String?) -> Bool {
+        let installed = installedEvents(in: settings)
+        guard !installed.isEmpty else { return false }
+        let wanted = events.map(\.name) + (supportsInterrupt(claudeVersion) ? [interruptEvent.name] : [])
+        return !installed.isSuperset(of: wanted)
     }
 
     /// Claude Code runs `command` through a shell, so paths with spaces must be quoted.
@@ -103,8 +126,14 @@ enum HookInstaller {
         (try? read(url)).map { isInstalled(in: $0) } ?? false
     }
 
-    static func install(at url: URL = settingsURL, hookPath: String = defaultHookPath) throws {
-        try modify(url) { installing(into: $0, hookPath: hookPath) }
+    static func install(at url: URL = settingsURL, hookPath: String = defaultHookPath, claudeVersion: String? = nil) throws {
+        try modify(url) { installing(into: $0, hookPath: hookPath, claudeVersion: claudeVersion) }
+    }
+
+    /// Adds events an existing connection lacks; does nothing when not connected or up to date.
+    static func updateIfNeeded(at url: URL = settingsURL, hookPath: String = defaultHookPath, claudeVersion: String?) throws {
+        guard try needsUpdate(read(url), claudeVersion: claudeVersion) else { return }
+        try install(at: url, hookPath: hookPath, claudeVersion: claudeVersion)
     }
 
     static func uninstall(at url: URL = settingsURL) throws {

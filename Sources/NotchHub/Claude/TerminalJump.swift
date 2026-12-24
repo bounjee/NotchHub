@@ -61,6 +61,20 @@ enum ProcessTree {
         }
     }
 
+    /// Claude Code itself among a hook's ancestors; nil when it cannot be told apart from the
+    /// short-lived shell that may sit between them.
+    static func claudePID(_ ancestors: [Entry]) -> pid_t? {
+        ancestors.prefix(3).first { entry in
+            let arguments = Self.arguments(of: entry.pid)
+            guard let command = arguments.first else { return false }
+            let name = (command as NSString).lastPathComponent
+            if ["sh", "bash", "zsh", "dash", "fish", "-zsh", "-bash"].contains(name) { return false }
+            return arguments.prefix(2).contains { $0.lowercased().contains("claude") }
+        }?.pid
+    }
+
+    static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+
     /// The process and its ancestors, nearest first, stopping before launchd.
     static func ancestors(of pid: pid_t, limit: Int = 24) -> [Entry] {
         var chain: [Entry] = []

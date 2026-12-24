@@ -12,13 +12,17 @@ final class ScreenCapture: NSObject {
     enum Shot: CaseIterable {
         case area, window, screen
 
-        /// `screencapture` arguments: always to the clipboard, never to a file.
-        var arguments: [String] {
+        /// `screencapture` arguments: always to the clipboard, never to a file. The full screen
+        /// is the display with the notch, where the button was pressed; with an external
+        /// display as the main one that takes its rectangle, since `-m` means the main one.
+        func arguments(notchDisplay: CGDirectDisplayID? = nil, mainDisplay: CGDirectDisplayID = CGMainDisplayID()) -> [String] {
             switch self {
-            case .area: ["-i", "-c", "-s"]
-            case .window: ["-i", "-c", "-w"]
-            // The display with the notch, which macOS counts as the main one.
-            case .screen: ["-c", "-m"]
+            case .area: return ["-i", "-c", "-s"]
+            case .window: return ["-i", "-c", "-w"]
+            case .screen:
+                guard let notchDisplay, notchDisplay != mainDisplay else { return ["-c", "-m"] }
+                let bounds = CGDisplayBounds(notchDisplay)
+                return ["-c", "-R\(Int(bounds.minX)),\(Int(bounds.minY)),\(Int(bounds.width)),\(Int(bounds.height))"]
             }
         }
     }
@@ -34,6 +38,10 @@ final class ScreenCapture: NSObject {
     private(set) var recordingSince: Date?
     private(set) var lastError: String?
     var isRecording: Bool { recordingSince != nil }
+    /// Recording, or about to: the stream takes a moment to start.
+    var isBusy: Bool { isStarting || stream != nil }
+    private var isStarting = false
+    private var isTakingScreenshot = false
 
     /// A screenshot reached the clipboard, or a recording was saved and copied as a file.
     var onCaptured: ((_ isVideo: Bool, _ file: URL?) -> Void)?
@@ -72,7 +80,7 @@ final class ScreenCapture: NSObject {
         let opener = Process()
         opener.executableURL = URL(fileURLWithPath: "/bin/sh")
         // Wait for this instance to quit, or the new one sees the old socket and steps aside.
-        opener.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
+        opener.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"", path]
         try? opener.run()
         NSApp.terminate(nil)
     }
@@ -86,13 +94,17 @@ final class ScreenCapture: NSObject {
     func take(_ shot: Shot) {
         refreshPermission()
         guard hasPermission else { requestPermission(); return }
+        guard !isTakingScreenshot else { return }
+        isTakingScreenshot = true
         lastError = nil
         onWillCapture?()
         let before = NSPasteboard.general.changeCount
+        let arguments = shot.arguments(notchDisplay: NotchGeometry.builtInDisplayID())
         Task {
+            defer { isTakingScreenshot = false }
             // Let the panel close first so it is not in the picture.
             try? await Task.sleep(for: .milliseconds(350))
-            let status = await Self.run("/usr/sbin/screencapture", shot.arguments)
+            let status = await Self.run("/usr/sbin/screencapture", arguments)
             // Escape cancels the selection: nothing new on the clipboard, nothing to say.
             if status == 0, NSPasteboard.general.changeCount != before {
                 onCaptured?(false, nil)
@@ -114,12 +126,16 @@ final class ScreenCapture: NSObject {
 
     func startRecording(_ kind: Recording) {
         refreshPermission()
-        guard !isRecording else { return }
+        guard !isBusy else { return }
         lastError = nil
         switch kind {
         case .screen:
             guard hasPermission else { requestPermission(); return }
-            Task { await recordMainDisplay() }
+            isStarting = true
+            Task {
+                await recordNotchDisplay()
+                isStarting = false
+            }
         case .picked:
             // The system picker is its own consent, and keeps macOS's reminders away.
             let picker = SCContentSharingPicker.shared
@@ -139,11 +155,21 @@ final class ScreenCapture: NSObject {
         Task { try? await stream.stopCapture() }
     }
 
-    private func recordMainDisplay() async {
+    /// Stops a running recording and waits until its file is complete (or a few seconds pass).
+    func finishBeforeQuitting() async {
+        stopRecording()
+        for _ in 0..<50 where isBusy {
+            try? await Task.sleep(for: .milliseconds(100))
+            // It may only just have started.
+            if recordingSince != nil { stopRecording() }
+        }
+    }
+
+    private func recordNotchDisplay() async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let mainID = CGMainDisplayID()
-            guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
+            let wanted = NotchGeometry.builtInDisplayID() ?? CGMainDisplayID()
+            guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first else {
                 lastError = String(localized: "No screen to record")
                 return
             }
@@ -160,8 +186,9 @@ final class ScreenCapture: NSObject {
     private func record(_ filter: SCContentFilter) async throws {
         let configuration = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)
-        configuration.width = Int(filter.contentRect.width * scale)
-        configuration.height = Int(filter.contentRect.height * scale)
+        // Video encoders want even dimensions; windows can have any size.
+        configuration.width = Int(filter.contentRect.width * scale) & ~1
+        configuration.height = Int(filter.contentRect.height * scale) & ~1
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         configuration.showsCursor = true
         configuration.capturesAudio = false
@@ -209,24 +236,32 @@ final class ScreenCapture: NSObject {
 extension ScreenCapture: SCStreamDelegate, SCRecordingOutputDelegate, SCContentSharingPickerObserver {
     nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         Task { @MainActor in
-            // Stopped from the system (the menu bar's recording indicator) keeps what was recorded.
-            if self.outputURL != nil, FileManager.default.fileExists(atPath: self.outputURL!.path) { self.finish() } else { self.fail(error) }
+            guard self.stream === stream else { return }
+            // Stopped from the system (the menu bar's recording indicator): the file still gets
+            // finished, and that call is the one to act on. Step in only if it never comes.
+            try? await Task.sleep(for: .seconds(3))
+            guard self.stream === stream else { return }
+            if let url = self.outputURL, FileManager.default.fileExists(atPath: url.path) { self.finish() } else { self.fail(error) }
         }
     }
 
     nonisolated func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
-        Task { @MainActor in self.finish() }
+        // Late calls about an earlier recording must not end the current one.
+        Task { @MainActor in if self.output === recordingOutput { self.finish() } }
     }
 
     nonisolated func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: any Error) {
-        Task { @MainActor in self.fail(error) }
+        Task { @MainActor in if self.output === recordingOutput { self.fail(error) } }
     }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
         Task { @MainActor in
             picker.remove(self)
             picker.isActive = false
+            guard !self.isBusy else { return }
+            self.isStarting = true
             do { try await self.record(filter) } catch { self.fail(error) }
+            self.isStarting = false
         }
     }
 
@@ -238,6 +273,10 @@ extension ScreenCapture: SCStreamDelegate, SCRecordingOutputDelegate, SCContentS
     }
 
     nonisolated func contentSharingPickerStartDidFailWithError(_ error: any Error) {
-        Task { @MainActor in self.fail(error) }
+        Task { @MainActor in
+            SCContentSharingPicker.shared.remove(self)
+            SCContentSharingPicker.shared.isActive = false
+            self.fail(error)
+        }
     }
 }

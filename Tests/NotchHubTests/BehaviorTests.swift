@@ -60,8 +60,8 @@ func makeModel() -> NotchModel {
         model.showPeek(.claudeDone("my-app"), hovering: false)
         #expect(model.presentation == .compact)
         #expect(model.peek == .claudeDone("my-app"))
-        #expect(model.lastFinished == "my-app")
-        #expect(model.claudeCelebration == 1)
+        #expect(model.announcement == .claudeDone("my-app"))
+        #expect(model.announcements == 1)
         // Sized to the name, never a full-width banner.
         #expect(model.compactWingWidth < 200)
     }

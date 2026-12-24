@@ -68,6 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.peek(.captured(video: video))
         }
         claude.hooksInstalled = HookInstaller.isInstalled()
+        claude.onClaudeVersion = { [weak self] version in
+            guard let self else { return }
+            UserDefaults.standard.set(version, forKey: Self.claudeVersionKey)
+            // Quietly: a failure here changes nothing, and the menu reports errors when asked.
+            try? HookInstaller.updateIfNeeded(hookPath: self.hookPath, claudeVersion: version)
+        }
         if DesktopPet.isEnabled { pet.start() }
 
         let claude = claude
@@ -93,6 +99,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         maintenanceTimer?.tolerance = 5
+    }
+
+    /// A recording cut off by quitting would be an unplayable file, so let it finish first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard capture.isBusy else { return .terminateNow }
+        Task {
+            await capture.finishBeforeQuitting()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -173,13 +189,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try HookInstaller.uninstall()
             } else {
                 guard FileManager.default.isExecutableFile(atPath: hookPath) else { throw HookInstaller.Failure.hookMissing(hookPath) }
-                try HookInstaller.install(hookPath: hookPath)
+                try HookInstaller.install(hookPath: hookPath, claudeVersion: UserDefaults.standard.string(forKey: Self.claudeVersionKey))
             }
         } catch {
             showError(String(localized: "Couldn't change the Claude Code connection"), error)
         }
         claude.hooksInstalled = HookInstaller.isInstalled()
     }
+
+    private static let claudeVersionKey = "claudeCodeVersion"
 
     /// The bundled hook binary, so a build run from outside /Applications still installs a working path.
     private var hookPath: String {

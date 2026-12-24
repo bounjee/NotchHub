@@ -11,6 +11,11 @@ enum NotchGeometry {
     }
 
     @MainActor
+    static func builtInDisplayID() -> CGDirectDisplayID? {
+        (builtInScreen()?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    @MainActor
     static func notchSize(of screen: NSScreen) -> CGSize {
         let left = screen.auxiliaryTopLeftArea?.width ?? 0
         let right = screen.auxiliaryTopRightArea?.width ?? 0

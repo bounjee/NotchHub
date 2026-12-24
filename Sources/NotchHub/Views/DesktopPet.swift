@@ -275,8 +275,10 @@ final class DesktopPet {
     private var isAsleep = false
     private var isCarried = false
     private var clicks = 0
-    private var celebrationsSeen = 0
-    private var lastStatus: SessionStatus??
+    private var announcementsSeen = 0
+    /// Counts starts, so an observation left over from before the mascot was hidden goes quiet.
+    private var run = 0
+    private var screenObserver: NSObjectProtocol?
 
     static let enabledKey = "desktopPetEnabled"
     static let positionKey = "desktopPetOrigin"
@@ -323,15 +325,30 @@ final class DesktopPet {
         if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: handler) { monitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { handler($0); return $0 }) { monitors.append(local) }
 
-        celebrationsSeen = model.claudeCelebration
+        // Unplugging the display it sat on must not leave it out of reach.
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, !self.isCarried else { return }
+                // Back to the saved place if its display is there (again), else to the default one.
+                panel.setFrameOrigin(self.savedOrigin() ?? self.defaultOrigin())
+            }
+        }
+
+        run += 1
+        announcementsSeen = model.announcements
         wake(greeting: nil)
-        observeClaude()
+        observeClaude(run)
     }
 
     func stop() {
         sleepTask?.cancel()
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        isCarried = false
         panel?.orderOut(nil)
         panel = nil
         view = nil
@@ -354,42 +371,43 @@ final class DesktopPet {
 
     // MARK: - Moods
 
-    private func observeClaude() {
+    private func observeClaude(_ run: Int) {
         withObservationTracking {
             _ = model.claude.headlineStatus
-            _ = model.claudeCelebration
+            _ = model.announcements
         } onChange: { [weak self] in
             Task { @MainActor in
-                guard let self, self.panel != nil else { return }
+                guard let self, self.panel != nil, self.run == run else { return }
                 self.claudeChanged()
-                self.observeClaude()
+                self.observeClaude(run)
             }
         }
     }
 
     private func claudeChanged() {
         guard let view else { return }
-        if model.claudeCelebration != celebrationsSeen {
-            celebrationsSeen = model.claudeCelebration
+        // Said per event, not per overall status: with several sessions open, one asking or
+        // finishing does not change the status another one already set.
+        if model.announcements != announcementsSeen {
+            announcementsSeen = model.announcements
             wake(greeting: nil)
-            view.sprite.hop(twice: true)
-            view.say(String(localized: "✓ \(model.lastFinished ?? "Claude") done"))
+            switch model.announcement {
+            case .claudeDone(let label):
+                view.sprite.hop(twice: true)
+                view.say(String(localized: "✓ \(label) done"))
+            case .question(let label):
+                view.sprite.hop()
+                view.say(String(localized: "❔ \(label) asks you"), for: 3.5)
+            case .permission:
+                let asking = model.claude.pending.last.flatMap { model.claude.sessions[$0.sessionID] }
+                view.sprite.hop()
+                view.say(String(localized: "🙋 \(ClaudeStore.shortLabel(asking?.label ?? "Claude")) needs permission"), for: 3.5)
+            default:
+                break
+            }
         }
-        let status = model.claude.headlineStatus
         // Claude started working: get up and open the laptop too.
-        if status == .working, isAsleep { wake(greeting: nil) }
-        if lastStatus != .some(status), status == .needsApproval {
-            let asking = model.claude.sortedSessions.first { $0.status == .needsApproval }
-            wake(greeting: nil)
-            view.sprite.hop()
-            view.say(String(localized: "🙋 \(ClaudeStore.shortLabel(asking?.label ?? "Claude")) needs permission"), for: 3.5)
-        } else if lastStatus != .some(status), status == .waitingForUser,
-                  let asking = model.claude.sortedSessions.first(where: { $0.status == .waitingForUser }) {
-            wake(greeting: nil)
-            view.sprite.hop()
-            view.say(String(localized: "❔ \(ClaudeStore.shortLabel(asking.label)) asks you"), for: 3.5)
-        }
-        lastStatus = .some(status)
+        if model.claude.headlineStatus == .working, isAsleep { wake(greeting: nil) }
         if !isAsleep { restingAnimation() }
     }
 
@@ -453,7 +471,7 @@ final class DesktopPet {
     private func clicked(_ count: Int) {
         guard let view else { return }
         if count >= 2 {
-            // Straight to Claude: the session that needs you most. With none, the panel.
+            // Straight to Claude: a session waiting on you, else the one used last. With none, the panel.
             if let session = PetBrain.sessionToOpen(model.claude.sortedSessions) {
                 model.claude.jumpToTerminal(session.id)
                 view.say("↗ \(ClaudeStore.shortLabel(session.label))", for: 1.6)
@@ -466,7 +484,12 @@ final class DesktopPet {
             wake(greeting: String(localized: "Good morning! ☀️"))
             return
         }
-        // One fact per click, in turn.
+        sayNextFact()
+    }
+
+    /// One fact per click, in turn.
+    private func sayNextFact() {
+        guard let view else { return }
         let facts = PetBrain.info(store: model.claude)
         clicks += 1
         view.sprite.hop()
@@ -477,7 +500,10 @@ final class DesktopPet {
     private func showMenu(_ event: NSEvent) {
         guard let view else { return }
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(String(localized: "Show Info"), symbol: "info.circle") { [weak self] in self?.clicked(1) })
+        menu.addItem(ClosureMenuItem(String(localized: "Show Info"), symbol: "info.circle") { [weak self] in
+            self?.wake(greeting: nil)
+            self?.sayNextFact()
+        })
         menu.addItem(ClosureMenuItem(String(localized: "Open Panel"), symbol: "rectangle.topthird.inset.filled") { [weak self] in self?.openPanel() })
         if isAsleep {
             menu.addItem(ClosureMenuItem(String(localized: "Wake Up"), symbol: "sun.max") { [weak self] in self?.wake(greeting: String(localized: "Good morning! ☀️")) })

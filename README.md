@@ -32,6 +32,7 @@ Hover over the notch or click it to open the panel. Switch between them with the
 - **Status in the notch.**
   - A spinner while Claude works, with a count when several sessions run.
   - An orange pulse when a permission request is waiting.
+  - A blue dot when a session has a question for you, even while others are working.
   - A green check for finished work you haven't looked at yet.
   - When nothing is going on, the notch stays plain.
 - **Who finished, who's asking.** When a session finishes, a green check and its project name show beside the notch for three seconds. When Claude asks you something, a question icon and the project name show instead, and the session waits as "Waiting for you".
@@ -146,7 +147,7 @@ Claude Code ──(hook, JSON on stdin)──► notch-hook ──(Unix socket)�
                                            ◄──(permission decision)──┘
 ```
 
-- **Hooks.** **Connect Claude Code** adds `notch-hook` entries for the session, prompt, tool, permission, notification and stop events to `~/.claude/settings.json`. Everything else in the file is left alone. Before the first change it saves a copy as `settings.json.notchhub-backup`. **Disconnect Claude Code** removes only NotchHub's entries.
+- **Hooks.** **Connect Claude Code** adds `notch-hook` entries for the session, prompt, tool, permission, notification and stop events to `~/.claude/settings.json`. Everything else in the file is left alone. Before the first change it saves a copy as `settings.json.notchhub-backup`. **Disconnect Claude Code** removes only NotchHub's entries. If you update NotchHub or Claude Code, it adds the hook events it was missing to its own entries by itself.
 - **Status line.** Claude Code reports plan usage only to its status line, so the installer also adds a `statusLine` command that prints nothing. It skips this if you already have a status line of your own.
 - **Fails safe.** `notch-hook` always exits 0 and prints nothing unless you answer a permission request in the notch. If the app isn't running, Claude Code carries on as usual.
 - **Project names.** Session names come from the git repository; for worktrees, the main repository's name is used.
