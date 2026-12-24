@@ -42,7 +42,7 @@ Hover over the notch or click it to open the panel. Switch between them with the
 - **Every session on one line.**
   - Each session is labeled by its git repository, and sessions waiting on you come first.
   - Click a row to jump to its terminal. Terminal and iTerm switch to the exact tab. Cursor and VS Code bring up the right window.
-- **Plan usage.** Your 5-hour and weekly Claude usage, with a heads-up at 80% and 95%.
+- **Plan usage.** Your 5-hour and weekly Claude usage, at the top right of every tab. Point at it to see when the limits reset. You get a heads-up at 80% and 95%.
 
 ## Shelf
 

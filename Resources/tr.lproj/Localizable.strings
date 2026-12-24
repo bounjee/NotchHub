@@ -31,7 +31,6 @@
 "%lldd %lldh" = "%lld gün %lld sa";
 
 /* Plan usage */
-"resets in %@" = "%@ sonra sıfırlanır";
 
 /* Desktop mascot */
 "Good morning! ☀️" = "Günaydın! ☀️";
@@ -107,18 +106,12 @@
 "link" = "link";
 
 /* Clearer wording (1.1.1) */
-"Not seen yet" = "Henüz görmedin";
-"Click to open its terminal" = "Terminalini açmak için tıkla";
 "Always allow" = "Hep izin ver";
-"5-hour limit" = "5 saatlik limit";
-"Weekly limit" = "Haftalık limit";
-"5-hour limit: %lld%% used · resets in %@" = "5 saatlik limit: %%%lld kullanıldı · %@ sonra sıfırlanır";
 "5-hour limit %lld%% used" = "5 saatlik limit %%%lld doldu";
 "5-hour limit: %lld%% used" = "5 saatlik limit: %%%lld kullanıldı";
 "Weekly limit: %lld%% used" = "Haftalık limit: %%%lld kullanıldı";
 "Usage: no data yet" = "Kullanım: henüz veri yok";
 "%@ finished %@ ago" = "%1$@ %2$@ önce bitti";
-"%@ · %lld more" = "%1$@ · %2$lld diğer";
 "%lld%%" = "%%%lld";
 "No Claude session running" = "Çalışan Claude oturumu yok";
 "Downloaded file" = "İndirilen dosya";
@@ -152,10 +145,14 @@
 "No screen to record" = "Kaydedilecek ekran bulunamadı";
 
 /* Background tasks */
-"^[%lld background task](inflect: true) running" = "%lld arka plan görevi çalışıyor";
 
 /* 1.3 */
 "1 agent working in the background" = "Arka planda 1 ajan çalışıyor";
 "%lld agents working in the background" = "Arka planda %lld ajan çalışıyor";
 "Needs an answer in the terminal" = "Terminalde cevabını bekliyor";
 "Waiting for a prompt" = "Yeni mesajını bekliyor";
+"5-hour" = "5 saatlik";
+"Weekly" = "Haftalık";
+"%@: %@, resets in %@" = "%1$@: %2$@, %3$@ sonra sıfırlanır";
+"1 background task running" = "1 arka plan görevi çalışıyor";
+"%lld background tasks running" = "%lld arka plan görevi çalışıyor";

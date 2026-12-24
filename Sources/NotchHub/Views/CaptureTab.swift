@@ -34,6 +34,7 @@ struct CaptureTab: View {
                     .foregroundStyle(.red)
             }
         }
+        .padding(.top, 4)
         .onAppear { capture.refreshPermission() }
     }
 

@@ -182,15 +182,13 @@ struct NotchRootView: View {
             VStack(spacing: 0) {
                 Color.clear.frame(height: bandHeight)
                 HStack(spacing: 8) {
-                    ClaudeHeadline(store: model.claude)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     if model.drag == nil {
                         TabBar(model: model)
                             .fixedSize()
                             .transition(.notchBlur)
                     }
-                    UsageRing(limits: model.claude.limits)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Spacer(minLength: 12)
+                    UsageLine(limits: model.claude.limits)
                 }
                 .frame(height: 30)
                 .padding(.top, 8)
@@ -427,6 +425,7 @@ private struct TabContent: View {
     }
 }
 
+/// The tabs as icons; only the selected one spells its name out.
 private struct TabBar: View {
     let model: NotchModel
     @Namespace private var selection
@@ -437,13 +436,25 @@ private struct TabBar: View {
                 Button {
                     withAnimation(.snappy(duration: 0.28)) { model.select(tab) }
                 } label: {
-                    HStack(spacing: 4) {
-                        if tab == .claude {
-                            Text(verbatim: "✻").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.claude)
-                        } else {
-                            Image(systemName: tab.symbol).font(.system(size: 10, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Group {
+                            if tab == .claude {
+                                Text(verbatim: "✻").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.claude)
+                            } else {
+                                Image(systemName: tab.symbol)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    // Dimmed as a whole: some symbols ignore a translucent colour.
+                                    .opacity(model.tab == tab ? 1 : 0.55)
+                            }
                         }
-                        Text(verbatim: tab.title).font(.system(size: 12, weight: .medium))
+                        .frame(width: 16)
+                        if model.tab == tab {
+                            Text(verbatim: tab.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .fixedSize()
+                                .transition(.opacity)
+                        }
                         if let badge = badge(for: tab) {
                             Text(verbatim: badge)
                                 .font(.system(size: 9.5, weight: .bold).monospacedDigit())
@@ -454,8 +465,8 @@ private struct TabBar: View {
                                 .contentTransition(.numericText())
                         }
                     }
-                    .foregroundStyle(model.tab == tab ? .white : .white.opacity(0.5))
-                    .padding(.horizontal, 11)
+                    .foregroundStyle(model.tab == tab ? .white : .white.opacity(0.55))
+                    .padding(.horizontal, 10)
                     .frame(height: 26)
                     .background {
                         if model.tab == tab {
@@ -465,6 +476,9 @@ private struct TabBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .help(tab.title)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(model.tab == tab ? .isSelected : [])
             }
         }
         .padding(2)
@@ -478,47 +492,6 @@ private struct TabBar: View {
         case .clipboard: nil
         case .capture: model.capture.isRecording ? "●" : nil
         }
-    }
-}
-
-/// Session summary left of the panel header: the session itself when there is one, counts otherwise.
-struct ClaudeHeadline: View {
-    let store: ClaudeStore
-
-    var body: some View {
-        let sessions = store.sortedSessions
-        HStack(spacing: 7) {
-            if let first = sessions.first {
-                StatusIndicator(status: first.status)
-                // The full summary when it fits beside the tabs, else just the most urgent group.
-                ViewThatFits(in: .horizontal) {
-                    headline(Self.summary(sessions)).fixedSize()
-                    OneLine { headline(Self.summary(sessions, short: true)) }
-                }
-            } else {
-                Text("✻").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.claude)
-                Text("Claude Code")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-            }
-        }
-        .animation(.smooth, value: sessions.first?.status)
-    }
-
-    /// Short enough to sit beside the tabs: "web-app · Working" for one session,
-    /// otherwise the most urgent group and how many others there are ("1 needs permission +2").
-    private func headline(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white.opacity(0.85))
-    }
-
-    static func summary(_ sessions: [ClaudeSession], short: Bool = false) -> String {
-        guard let first = sessions.first else { return "" }
-        if sessions.count == 1 { return "\(ClaudeStore.shortLabel(first.label)) · \(first.status.title)" }
-        let urgent = sessions.filter { $0.status == first.status }.count
-        let head = "\(urgent) \(first.status.title.localizedLowercase)"
-        return urgent == sessions.count || short ? head : String(localized: "\(head) · \(sessions.count - urgent) more")
     }
 }
 

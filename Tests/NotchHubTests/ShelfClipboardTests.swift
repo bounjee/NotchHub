@@ -52,17 +52,6 @@ private func hook(_ name: String, session: String = "s1") -> HookEvent {
         model.showPeek(.permission, hovering: false)
         #expect(model.tab == .claude)
     }
-
-    @Test func headlineStaysShortBesideTheTabs() {
-        let store = ClaudeStore()
-        store.handle(hook("UserPromptSubmit", session: "a"))
-        #expect(ClaudeHeadline.summary(store.sortedSessions) == "project · Working")
-        store.handle(hook("UserPromptSubmit", session: "b"))
-        store.handle(hook("Notification", session: "c"))
-        let waiting = HookEvent(json: Data(#"{"hook_event_name":"Notification","session_id":"b","notification_type":"elicitation_dialog"}"#.utf8))!
-        store.handle(waiting)
-        #expect(ClaudeHeadline.summary(store.sortedSessions) == "1 waiting for you · 1 more")
-    }
 }
 
 @MainActor @Suite struct ClipboardBehaviorTests {

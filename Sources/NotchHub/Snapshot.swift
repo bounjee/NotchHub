@@ -84,6 +84,9 @@ enum Snapshot {
               "tool_input": ["file_path": "/Users/me/code/landing-page/index.html"], "tool_use_id": "t-c"])
         send(["hook_event_name": "Stop", "session_id": "c", "cwd": "/Users/me/code/landing-page", "background_tasks": [["id": "dev-server"]],
               "last_assistant_message": "The hero section is responsive now and the contact form validates its fields."])
+        send(["hook_event_name": "UserPromptSubmit", "session_id": "d", "cwd": "/Users/me/code/docs", "notchhub_project": "docs"])
+        send(["hook_event_name": "Stop", "session_id": "d", "cwd": "/Users/me/code/docs", "background_tasks": [],
+              "last_assistant_message": "The guide is ready.\n\nShould it cover Windows too?"])
         model.open(tab: .claude)
         captureOpen("open-panel")
         claude.answer(claude.pending[0].id, .allow)
