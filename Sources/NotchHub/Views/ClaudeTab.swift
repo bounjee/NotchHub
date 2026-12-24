@@ -1,33 +1,37 @@
 import AppKit
 import SwiftUI
 
-/// The Claude tab: permission requests, then one line per session.
+/// The open panel: plan usage, permission requests, then one row per session.
 struct ClaudeTab: View {
     let store: ClaudeStore
 
     var body: some View {
         if store.sessions.isEmpty && store.pending.isEmpty {
-            HStack(spacing: 14) {
-                ClawdView(pixel: 2.2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("No active Claude Code sessions").font(.system(size: 13, weight: .medium))
-                    Group {
-                        if store.hooksInstalled {
-                            Text("Run claude in a terminal and it shows up here.")
-                        } else {
-                            Text("Connect Claude Code from the NotchHub menu in the menu bar.")
+            VStack(spacing: 8) {
+                UsageSummary(limits: store.limits)
+                HStack(spacing: 14) {
+                    ClawdView(pixel: 2.2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No active Claude Code sessions").font(.system(size: 13, weight: .medium))
+                        Group {
+                            if store.hooksInstalled {
+                                Text("Run claude in a terminal and it shows up here.")
+                            } else {
+                                Text("Connect Claude Code from the NotchHub menu in the menu bar.")
+                            }
                         }
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    Spacer()
                 }
-                Spacer()
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.cardFill))
             }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.cardFill))
         } else {
             AutoScroll {
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
+                    UsageSummary(limits: store.limits)
                     ForEach(store.pending) { request in
                         PermissionCard(
                             request: request,
@@ -136,26 +140,29 @@ private struct SessionRow: View {
         HStack(spacing: 10) {
             StatusIndicator(status: session.status)
                 .frame(width: 16)
-            Text(verbatim: ClaudeStore.shortLabel(session.label, max: 26))
-                .font(.system(size: 13, weight: .semibold))
-                .fixedSize()
-            // Coloured only when it wants something from you; the icon already tells the rest.
-            Text(verbatim: session.status.title)
-                .font(.system(size: 12))
-                .foregroundStyle(needsYou || session.status == .error ? AnyShapeStyle(session.status.tint) : AnyShapeStyle(.secondary))
-                .fixedSize()
-            if isFinished, session.backgroundTasks > 0 {
-                Image(systemName: "terminal")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .help(backgroundNote)
-                    .accessibilityLabel(backgroundNote)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(verbatim: ClaudeStore.shortLabel(session.label, max: 30)).font(.system(size: 13, weight: .semibold)).fixedSize()
+                    Text(verbatim: session.status.title).font(.system(size: 12)).foregroundStyle(session.status.tint).fixedSize()
+                    if isFinished, session.backgroundTasks > 0 {
+                        Label("^[\(session.backgroundTasks) background task](inflect: true) running", systemImage: "terminal")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .labelStyle(.titleAndIcon)
+                            .fixedSize()
+                    }
+                    if session.unseen {
+                        Circle().fill(session.status.tint).frame(width: 5, height: 5)
+                            .help(String(localized: "Not seen yet"))
+                    }
+                }
+                OneLine {
+                    Text(verbatim: detail)
+                        .font(.system(size: 11, design: session.currentTool != nil && !isFinished ? .monospaced : .default))
+                        .foregroundStyle(.secondary)
+                }
             }
-            OneLine {
-                Text(verbatim: detail)
-                    .font(.system(size: 11.5, design: session.currentTool != nil && !isFinished && !needsYou ? .monospaced : .default))
-                    .foregroundStyle(.white.opacity(0.42))
-            }
+            Spacer(minLength: 8)
             if hovering {
                 HStack(spacing: 2) {
                     if isFinished, let message = session.lastMessage {
@@ -180,23 +187,15 @@ private struct SessionRow: View {
                 }
             }
         }
-        // As tall as the hover buttons, so the row does not move under the pointer.
-        .frame(height: 24)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
+        .padding(10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(hovering && jump != nil ? .white.opacity(0.1) : Color.cardFill))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { jump?() }
         .onHover { isHovering in withAnimation(.snappy(duration: 0.15)) { hovering = isHovering } }
-        .help(isFinished ? (session.lastMessage ?? "") : detail)
+        .help(isFinished ? (session.lastMessage ?? "") : (jump == nil ? "" : String(localized: "Click to open its terminal")))
     }
 
-    private var backgroundNote: String {
-        session.backgroundTasks == 1 ? String(localized: "1 background task running")
-            : String(localized: "\(session.backgroundTasks) background tasks running")
-    }
-
-    /// What it is about: the current tool while working, the answer's first line when finished.
+    /// The second line: the current tool while working, the answer's first line when finished.
     private var detail: String {
         switch session.status {
         case .working, .needsApproval:

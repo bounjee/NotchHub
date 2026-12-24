@@ -18,56 +18,73 @@ extension UsageWindow {
     }
 }
 
-/// Plan usage in the panel header: "5-hour 42%  Weekly 23%". Pointing at it swaps the numbers
-/// for the time until the limits reset; a five-hour limit nearly used up shows both.
-struct UsageLine: View {
+/// Small ring with the five-hour usage, in the panel header.
+struct UsageRing: View {
     let limits: UsageLimits
-    @State private var hovering = false
-
-    static let nearlyFull = 80.0
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let current = limits.current(at: context.date)
-            HStack(spacing: 12) {
-                if let window = current.fiveHour {
-                    item(String(localized: "5-hour"), window, now: context.date)
+        if let window = limits.current().fiveHour {
+            HStack(spacing: 5) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.15), lineWidth: 2.2)
+                    Circle()
+                        .trim(from: 0, to: min(1, window.usedPercentage / 100))
+                        .stroke(window.level, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                if let window = current.sevenDay {
-                    item(String(localized: "Weekly"), window, now: context.date)
+                .frame(width: 12, height: 12)
+                Text(percentText(window.usedPercentage))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            .help(String(localized: "5-hour limit: \(Int(window.usedPercentage.rounded()))% used · resets in \(window.resetText())"))
+            .animation(.smooth, value: window.usedPercentage)
+        }
+    }
+}
+
+/// Five-hour and weekly plan usage at the top of the panel.
+struct UsageSummary: View {
+    let limits: UsageLimits
+
+    var body: some View {
+        let current = limits.current()
+        if !current.isEmpty {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                HStack(spacing: 14) {
+                    if let window = current.fiveHour { bar(String(localized: "5-hour limit"), window, now: context.date) }
+                    if let window = current.sevenDay { bar(String(localized: "Weekly limit"), window, now: context.date) }
                 }
             }
-            .font(.system(size: 11.5))
-            .fixedSize()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.cardFill))
         }
-        .contentShape(Rectangle())
-        .onHover { isHovering in withAnimation(.snappy(duration: 0.2)) { hovering = isHovering } }
     }
 
-    private func item(_ title: String, _ window: UsageWindow, now: Date) -> some View {
-        let sentence = String(localized: "\(title): \(percentText(window.usedPercentage)), resets in \(window.resetText(from: now))")
-        return HStack(spacing: 4) {
-            Text(verbatim: title).foregroundStyle(.secondary)
-            if !hovering {
+    private func bar(_ title: String, _ window: UsageWindow, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(verbatim: title).font(.system(size: 11, weight: .semibold))
                 Text(percentText(window.usedPercentage))
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(window.usedPercentage < 60 ? Color.white.opacity(0.9) : window.level)
-                    .contentTransition(.numericText())
-                    .transition(.opacity)
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(window.level)
+                Spacer(minLength: 4)
+                Text("resets in \(window.resetText(from: now))")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
             }
-            if hovering || window.usedPercentage >= Self.nearlyFull {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 9, weight: .semibold))
-                    Text(verbatim: window.resetText(from: now)).monospacedDigit()
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.1))
+                    Capsule()
+                        .fill(window.level.gradient)
+                        .frame(width: max(4, proxy.size.width * min(1, window.usedPercentage / 100)))
                 }
-                .foregroundStyle(.white.opacity(hovering ? 0.9 : 0.5))
-                .transition(.opacity)
             }
+            .frame(height: 5)
         }
-        .help(sentence)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(sentence)
+        .frame(maxWidth: .infinity)
     }
 }
 
