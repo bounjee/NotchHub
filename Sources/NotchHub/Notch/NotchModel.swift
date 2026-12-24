@@ -136,7 +136,7 @@ final class NotchModel {
     private(set) var dropCount = 0
 
     static let openWidth: CGFloat = 640
-    static let maxOpenHeight: CGFloat = 410
+    static let maxOpenHeight: CGFloat = 470
 
     private var peekTask: Task<Void, Never>?
 

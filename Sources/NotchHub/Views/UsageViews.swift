@@ -72,7 +72,7 @@ struct UsageSummary: View {
                 Spacer(minLength: 4)
                 Text("resets in \(window.resetText(from: now))")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Color.faintText)
             }
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {

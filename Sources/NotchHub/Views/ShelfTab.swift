@@ -14,7 +14,7 @@ struct ShelfTab: View {
                 )
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
                         ForEach(shelf.items) { item in
                             ShelfTile(item: item, shelf: shelf)
                                 .transition(.scale(scale: 0.5).combined(with: .opacity))
@@ -23,7 +23,8 @@ struct ShelfTab: View {
                     .padding(4)
                 }
                 .scrollIndicators(.never)
-                .frame(height: 112)
+                // As tall as the tiles: a second line of name only takes room when there is one.
+                .fixedSize(horizontal: false, vertical: true)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.cardFill))
                 .animation(.spring(response: 0.35, dampingFraction: 0.75), value: shelf.items)
                 actions
@@ -95,7 +96,7 @@ private struct ShelfTile: View {
                     .multilineTextAlignment(.center)
                     .frame(width: 80)
             }
-            .frame(width: 80, height: 28, alignment: .top)
+            .frame(width: 80)
         }
         .padding(.vertical, 8)
         .frame(width: 90)

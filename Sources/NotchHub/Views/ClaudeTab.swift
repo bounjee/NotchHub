@@ -101,7 +101,7 @@ private struct PermissionCard: View {
                 } else {
                     Text("You can also answer in the terminal")
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.faintText)
                 }
                 Spacer()
                 Button("Deny") { answer(.deny) }
@@ -183,7 +183,7 @@ private struct SessionRow: View {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(verbatim: shortElapsed(from: session.statusSince, to: context.date))
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.faintText)
                 }
             }
         }

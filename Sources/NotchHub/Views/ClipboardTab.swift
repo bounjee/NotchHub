@@ -51,7 +51,7 @@ struct ClipboardTab: View {
                 HStack {
                     Text("^[\(history.items.count) item](inflect: true) · in memory only · click to copy")
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.faintText)
                     Spacer()
                     Button(history.items.contains(where: \.isPinned) ? String(localized: "Clear Unpinned") : String(localized: "Clear")) {
                         withAnimation(.snappy) { history.clear() }
@@ -110,7 +110,7 @@ private struct ClipboardRow: View {
                     let seconds = context.date.timeIntervalSince(item.copiedAt)
                     Text(verbatim: seconds < 10 ? String(localized: "now") : shortElapsed(from: item.copiedAt, to: context.date))
                         .font(.system(size: 10.5).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.faintText)
                 }
             }
         }

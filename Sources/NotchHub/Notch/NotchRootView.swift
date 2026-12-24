@@ -582,6 +582,8 @@ private struct ClosedIndicatorView: View {
 extension Color {
     static let claude = Color(red: 0.85, green: 0.47, blue: 0.34)
     static let cardFill = Color.white.opacity(0.07)
+    /// Times and hints. The system's tertiary style is too dark to read on the black notch.
+    static let faintText = Color.white.opacity(0.5)
 }
 
 /// Shows `content` at its natural height up to `maxHeight`, scrolling only when it does not fit.
